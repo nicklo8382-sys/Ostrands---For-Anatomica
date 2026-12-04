@@ -31,6 +31,7 @@ namespace OStrands
 		constexpr float       kBulkEnter = 3.0f;
 		constexpr float       kBulkLeave = 2.5f;
 		constexpr float       kCovered = 0.3f;
+		constexpr float       kMaxRise = 0.35f;      // 0.8.0.9j: the most a spurt into the air points up (sine of ~20 degrees)
 		constexpr float       kBurstMax = 1.0f;      // 0.8.0.9i: the fastest a mouth burst leaves the lips (m/s)
 		constexpr float       kHoverFade = 1.5f;     // 0.8.0.9i: seconds hanging still in mid-air before a drop fades out
 		constexpr float       kSettleSpeed = 0.15f;  // 0.8.0.9i: a small drop on the floor slower than this (m/s) is settled
@@ -1050,9 +1051,19 @@ namespace OStrands
 			const float        spacing = oozing ? kDribbleSpacing * kSpacing : pulse.spacing;
 			const float        elapsed = now - pulse.at;
 			const float        tilt = oozing ? 0.0f : std::tan(pulse.spread);
-			const RE::NiPoint3 aim = Normalized(outlet + (side * std::cos(pulse.angle) + lift * std::sin(pulse.angle)) * tilt, outlet);
+			RE::NiPoint3 aim = Normalized(outlet + (side * std::cos(pulse.angle) + lift * std::sin(pulse.angle)) * tilt, outlet);
+			// 0.8.0.9j: a spurt into the open air never goes up much (a man kneeling with it pointing up sprayed it at the
+			// ceiling, to rain down): at most ~20 degrees above level, and the steeper it pointed, the softer it comes out
+			float rise = 1.0f;
+			if (!oozing && aim.z > kMaxRise) {
+				RE::NiPoint3 flat{ aim.x, aim.y, 0.0f };
+				const float  fl = flat.Length();
+				flat = fl > 1e-4f ? flat / fl : Normalized(RE::NiPoint3{ side.x, side.y, 0.0f }, { 1.0f, 0.0f, 0.0f });
+				rise = std::clamp(1.0f - (aim.z - kMaxRise), 0.4f, 1.0f);
+				aim = Normalized(flat * std::sqrt(1.0f - kMaxRise * kMaxRise) + RE::NiPoint3{ 0.0f, 0.0f, kMaxRise }, flat);
+			}
 			while (a_emitter.emitted < a_emitter.count && a_emitter.slot <= elapsed) {
-				const float speed = oozing ? kOozeSpeed : pulse.speed * Taper(static_cast<float>(a_emitter.emitted) / static_cast<float>(a_emitter.count));
+				const float speed = oozing ? kOozeSpeed : rise * pulse.speed * Taper(static_cast<float>(a_emitter.emitted) / static_cast<float>(a_emitter.count));
 				const float age = elapsed - a_emitter.slot;
 				a_emitter.slot += spacing / std::max(speed, 0.02f);
 				++a_emitter.emitted;

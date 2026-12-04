@@ -17,5 +17,6 @@ namespace OStrands::DeepFitBridge
 	void        Connect();
 	bool        Connected();
 	bool        MouthOf(RE::Actor* a_actor, Mouth& a_mouth);
+	float       PopOf(RE::Actor* a_actor);   // 0.8.0.9j: seconds since a knot / flared head popped out of his lips (-1: not known)
 	std::string Describe();
 }

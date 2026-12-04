@@ -1184,7 +1184,9 @@ namespace OStrands::Body
 
 			std::vector<Capsule> extras;
 			auto*                root = a_actor->Get3D(false);
-			auto*                head = !a_wrap.head && root ? root->GetObjectByName(Anatomy::Names::Get().head) : nullptr;
+			// 0.8.0.9j: no stand-in ball for the head when his real (animated) face is in the wrap - the ball stood round the
+			// face and drops sat on it in the air
+			auto*                head = !a_wrap.head && a_wrap.dynamics.empty() && root ? root->GetObjectByName(Anatomy::Names::Get().head) : nullptr;
 			if (head) {
 				const RE::NiPoint3 center = head->world.translate +
 				                            head->world.rotate * RE::NiPoint3{ 0.0f, kHeadForward, kHeadUp } * head->world.scale;

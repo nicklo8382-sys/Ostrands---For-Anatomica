@@ -1043,6 +1043,18 @@ namespace OStrands
 				if (DeepFitBridge::Mouth dm; DeepFitBridge::MouthOf(receiver.get(), dm) && dm.seal >= 0.0f) {
 					spit *= std::clamp(1.4f - 1.2f * dm.seal, 0.2f, 1.4f);
 				}
+				// 0.8.0.9j: a knot / flared head popped out of his lips (DeepFit): strings of spit hang from them at once
+				if (const float pop = DeepFitBridge::PopOf(receiver.get()); pop >= 0.0f) {
+					if (pop < a_state.dfPop && pop < 0.5f && spit > 0.0f) {
+						for (int k = 0; k < 3; ++k) {
+							SpawnDrip(a_state, Source::kReceiver);
+						}
+						if (Settings::Get().debugLog) {
+							logger::info("{}: a pop out of the lips - spit strings (DeepFit)", receiver->GetDisplayFullName());
+						}
+					}
+					a_state.dfPop = pop;
+				}
 			}
 		}
 		if (spit <= 0.0f && opening == Opening::kMouth && !(act == Act::kFellatio && settings.spitShaft)) {

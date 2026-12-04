@@ -112,6 +112,7 @@ namespace OStrands
 			float   contactBudget{ 0.0f };
 			float   cooldown{ 0.0f };
 			float   receiverDrip{ -1.0f };
+			float   dfPop{ 1e6f };   // 0.8.0.9j: DeepFit's last "seconds since a pop" (a drop = a new pop)
 			float   giverDrip{ -1.0f };
 			bool    wasIn{ false };   // 0.8.0.7: the tip was inside (strings when it slides out)
 			float   shaftSpit{ 1.0f };   // 0.8.0.8: seconds to the next spit drip off the shaft
