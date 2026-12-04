@@ -2204,15 +2204,15 @@ namespace OStrands
 			// 0.8.0.9i: a lone drop or a short string (up to 3) come to rest on the floor, away from a puddle, settles: it stops
 			// being simulated (no more creeping, spinning or jiggling) until something knocks it hard. Puddles keep moving.
 			if (!anchor && run.Size() <= 3) {
-				bool small = true;
-				for (std::size_t i = run.begin; i < run.end && small; ++i) {
+				bool lone = true;
+				for (std::size_t i = run.begin; i < run.end && lone; ++i) {
 					const auto& p = particles[i];
-					small = !p.touching && p.position.z - a_domain.ground.Height(p.position.x, p.position.y) < kSpacing &&
+					lone = !p.touching && p.position.z - a_domain.ground.Height(p.position.x, p.position.y) < kSpacing &&
 					        Fluid::Length(p.velocity) < kSettleSpeed && field.BulkCount(p.position) <= kCovered;
 				}
 				// a puddle close by (a few cm): it runs into it instead of settling on its own
 				std::optional<Vec3> join;
-				if (small) {
+				if (lone) {
 					const auto& p0 = particles[run.begin];
 					float       best = kMergeReach * kMergeReach;
 					for (const auto& q : particles)
@@ -2222,7 +2222,7 @@ namespace OStrands
 								join = q.position;
 							}
 				}
-				if (small && join)
+				if (lone && join)
 					for (std::size_t i = run.begin; i < run.end; ++i) {
 						auto&      p = particles[i];
 						Vec3       to = *join - p.position;
@@ -2232,7 +2232,7 @@ namespace OStrands
 						p.idle = 0.0f;
 						p.velocity = Fluid::Normalize(to, {}) * kMergeSpeed;
 					}
-				else if (small)
+				else if (lone)
 					for (std::size_t i = run.begin; i < run.end; ++i) {
 						auto& p = particles[i];
 						p.asleep = true;
