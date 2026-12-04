@@ -171,6 +171,7 @@ namespace OStrands
 			float                        period{ 2.0f };
 			RE::NiPoint3                 lastExit;
 			bool                         hasExit{ false };
+			float                        dfGag{ 1e6f }, dfGulp{ 1e6f };   // 0.8.0.9i: DeepFit's last "seconds since" (a drop = it happened again)
 		};
 
 		struct Domain

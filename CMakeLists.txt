@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(OStrands VERSION 0.8.0.8 LANGUAGES CXX)
+project(OStrands VERSION 0.8.0.9 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,7 @@ add_commonlibsse_plugin(
 	SOURCES
 		src/main.cpp
 		src/AnatomicaBridge.cpp
+		src/DeepFitBridge.cpp
 		src/Colossal.cpp
 		src/Stains.cpp
 		src/Anatomy.cpp

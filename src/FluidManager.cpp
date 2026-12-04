@@ -1,4 +1,5 @@
 #include "FluidManager.h"
+#include "DeepFitBridge.h"
 
 #include "AnatomicaBridge.h"
 #include "Body.h"
@@ -30,6 +31,11 @@ namespace OStrands
 		constexpr float       kBulkEnter = 3.0f;
 		constexpr float       kBulkLeave = 2.5f;
 		constexpr float       kCovered = 0.3f;
+		constexpr float       kBurstMax = 1.0f;      // 0.8.0.9i: the fastest a mouth burst leaves the lips (m/s)
+		constexpr float       kHoverFade = 1.5f;     // 0.8.0.9i: seconds hanging still in mid-air before a drop fades out
+		constexpr float       kSettleSpeed = 0.15f;  // 0.8.0.9i: a small drop on the floor slower than this (m/s) is settled
+		constexpr float       kMergeReach = 0.04f;   // 0.8.0.9i: a puddle this close (m) - a small drop runs into it
+		constexpr float       kMergeSpeed = 0.12f;   // 0.8.0.9i: ... this fast (m/s)
 		constexpr float       kPieceRadius = 4.0f * kSpacing;
 		constexpr float       kSlotSpacing = 0.9f;
 		constexpr float       kDribbleSpacing = 0.6f;
@@ -1005,9 +1011,12 @@ namespace OStrands
 							RE::NiPoint3       radial = at - center;
 							radial -= outward * radial.Dot(outward);
 							radial = Normalized(radial, { 0.0f, 0.0f, -1.0f });
-							const float        sp = (0.6f + 0.8f * unit(_rng)) * std::max(pulse.speed * 0.35f, 0.6f);
-							const RE::NiPoint3 vel = (outward * 1.1f + radial * (0.8f + 0.6f * unit(_rng))) * sp;
-							Inject(a_emitter.pair->receiver, 0, at + outward * 0.4f + radial * 0.3f, vel, std::max(2, burst / jets), a_emitter.colour);
+							// 0.8.0.9i: m/s (Inject takes units a second - they only dropped where they appeared), and only out of
+							// the lips and down along the shaft: out, round the lips a little and downwards - never up into the air
+							const float        sp = std::min((0.6f + 0.8f * unit(_rng)) * std::max(pulse.speed * 0.35f, 0.6f), kBurstMax);
+							RE::NiPoint3       vel = (outward * 0.8f + radial * (0.25f + 0.2f * unit(_rng)) + RE::NiPoint3{ 0.0f, 0.0f, -0.5f }) * sp;
+							vel.z = std::min(vel.z, 0.0f);
+							Inject(a_emitter.pair->receiver, 0, at + outward * 0.4f + radial * 0.3f, vel * kUnitsPerMeter, std::max(2, burst / jets), a_emitter.colour);
 						}
 						if (settings.debugLog && a_emitter.pulse == 0) {
 							logger::info("a mouth finish bursts out round the lips ({} jets, {} particles a spurt)", jets, burst);
@@ -1266,6 +1275,30 @@ namespace OStrands
 				AnatomicaBridge::Swallow(actor.get(), nullptr, 0.3f);   // a gulp or two (Anatomica)
 				if (settings.debugLog) {
 					logger::info("{} swallows {:.0f} after the scene; {:.0f} left to dribble", actor->GetDisplayFullName(), gone, a_reservoir.volume + a_reservoir.gush);
+				}
+			}
+			// 0.8.0.9i: DeepFit says what his mouth is doing - a swallow takes some of it down, a gag pushes some out round
+			// his lips, and lips sealed on the shaft let little out while he is on it
+			if (DeepFitBridge::Mouth dm; DeepFitBridge::MouthOf(actor.get(), dm)) {
+				if (dm.sinceGulp < a_reservoir.dfGulp && dm.sinceGulp < 0.5f && a_reservoir.volume >= 2.0f) {
+					const float gone = a_reservoir.volume * 0.5f;
+					a_reservoir.volume -= gone;
+					if (settings.debugLog) {
+						logger::info("{} swallows {:.0f} (DeepFit); {:.0f} left in the mouth", actor->GetDisplayFullName(), gone, a_reservoir.volume);
+					}
+				}
+				if (dm.sinceGag < a_reservoir.dfGag && dm.sinceGag < 0.5f && a_reservoir.volume >= 4.0f) {
+					const float out = a_reservoir.volume * 0.3f;
+					a_reservoir.gush += out;
+					a_reservoir.volume -= out;
+					if (settings.debugLog) {
+						logger::info("{} gags {:.0f} out round the shaft (DeepFit)", actor->GetDisplayFullName(), out);
+					}
+				}
+				a_reservoir.dfGulp = dm.sinceGulp;
+				a_reservoir.dfGag = dm.sinceGag;
+				if (dm.in && dm.seal >= 0.0f) {
+					rate *= 1.0f - 0.85f * dm.seal;
 				}
 			}
 			rate *= settings.dribble;
@@ -1647,8 +1680,12 @@ namespace OStrands
 		bool  expired = false;
 		const float wash = Stains::WashRate(a_domain.origin, a_domain.cell, a_domain.hosts) *   // 0.8.0.8: rain / water
 		                   Stains::LordRate(a_domain.origin, a_domain.cell, a_domain.hosts);    //   ... a Vampire Lord: cold, the sun
+		const float fade = Settings::Get().fluidFade;
 		for (auto& particle : particles) {
 			particle.life -= a_delta * wash;
+			if (particle.hover > kHoverFade) {   // 0.8.0.9i: stuck hanging in the air - it fades out (quickly) instead of staying
+				particle.life = std::min(particle.life, fade * 0.25f);
+			}
 			expired = expired || particle.life <= 0.0f;
 		}
 		if (!expired) {
@@ -2163,6 +2200,45 @@ namespace OStrands
 			}
 			if (!anchor && run.Size() >= 2 && run.Size() <= 4) {   // 0.8.0.9h
 				Calm(a_domain, run);
+			}
+			// 0.8.0.9i: a lone drop or a short string (up to 3) come to rest on the floor, away from a puddle, settles: it stops
+			// being simulated (no more creeping, spinning or jiggling) until something knocks it hard. Puddles keep moving.
+			if (!anchor && run.Size() <= 3) {
+				bool small = true;
+				for (std::size_t i = run.begin; i < run.end && small; ++i) {
+					const auto& p = particles[i];
+					small = !p.touching && p.position.z - a_domain.ground.Height(p.position.x, p.position.y) < kSpacing &&
+					        Fluid::Length(p.velocity) < kSettleSpeed && field.BulkCount(p.position) <= kCovered;
+				}
+				// a puddle close by (a few cm): it runs into it instead of settling on its own
+				std::optional<Vec3> join;
+				if (small) {
+					const auto& p0 = particles[run.begin];
+					float       best = kMergeReach * kMergeReach;
+					for (const auto& q : particles)
+						if (q.bulk && !q.touching && q.position.z - a_domain.ground.Height(q.position.x, q.position.y) < kSpacing)
+							if (const float d2 = Fluid::LengthSquared(q.position - p0.position); d2 < best && d2 > kSpacing * kSpacing) {
+								best = d2;
+								join = q.position;
+							}
+				}
+				if (small && join)
+					for (std::size_t i = run.begin; i < run.end; ++i) {
+						auto&      p = particles[i];
+						Vec3       to = *join - p.position;
+						to.z = 0.0f;
+						p.asleep = false;
+						p.settled = false;
+						p.idle = 0.0f;
+						p.velocity = Fluid::Normalize(to, {}) * kMergeSpeed;
+					}
+				else if (small)
+					for (std::size_t i = run.begin; i < run.end; ++i) {
+						auto& p = particles[i];
+						p.asleep = true;
+						p.settled = true;
+						p.velocity = {};
+					}
 			}
 			if (run.Size() >= 2 || anchor) {
 				if (Rope* rope = AcquireRope(a_domain)) {

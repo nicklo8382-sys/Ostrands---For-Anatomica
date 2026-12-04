@@ -1,4 +1,5 @@
 #include "StrandManager.h"
+#include "DeepFitBridge.h"
 
 #include "Revealing.h"
 #include "Settings.h"
@@ -1035,7 +1036,15 @@ namespace OStrands
 		const Act     act = a_state.pair.act;
 		const Opening opening = OpeningOf(act);
 		// 0.8.0.8: Spit - the mouth drools more (or less, or not at all) than other openings drip
-		const float spit = opening == Opening::kMouth ? settings.spit : 1.0f;
+		float spit = opening == Opening::kMouth ? settings.spit : 1.0f;
+		// 0.8.0.9i: DeepFit - loose corners drool more, lips sealed on the shaft hardly at all
+		if (opening == Opening::kMouth) {
+			if (auto receiver = a_state.pair.receiver.get(); receiver) {
+				if (DeepFitBridge::Mouth dm; DeepFitBridge::MouthOf(receiver.get(), dm) && dm.seal >= 0.0f) {
+					spit *= std::clamp(1.4f - 1.2f * dm.seal, 0.2f, 1.4f);
+				}
+			}
+		}
 		if (spit <= 0.0f && opening == Opening::kMouth && !(act == Act::kFellatio && settings.spitShaft)) {
 			return;
 		}

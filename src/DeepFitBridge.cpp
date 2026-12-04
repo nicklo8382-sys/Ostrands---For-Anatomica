@@ -1,0 +1,59 @@
+#include "DeepFitBridge.h"
+
+#include <format>
+
+namespace OStrands::DeepFitBridge
+{
+	namespace
+	{
+		using ApiVersionFn = int (*)();
+		using MouthStateFn = bool (*)(RE::Actor*, float*);
+		int          g_version = 0;
+		MouthStateFn g_state = nullptr;
+	}
+
+	void Connect()
+	{
+		auto* module = REX::W32::GetModuleHandleW(L"DeepFit.dll");
+		if (!module) {
+			logger::info("DeepFit not found; mouths come from the skeleton");
+			return;
+		}
+		if (auto fn = reinterpret_cast<ApiVersionFn>(REX::W32::GetProcAddress(module, "DeepFit_ApiVersion"))) {
+			g_version = fn();
+		}
+		if (g_version >= 2) {
+			g_state = reinterpret_cast<MouthStateFn>(REX::W32::GetProcAddress(module, "DeepFit_MouthState"));
+		}
+		logger::info("DeepFit {}: {}", g_version, g_state ? "linked - lips, seal, gags and swallows come from DeepFit" : "too old to link (1.2.16 or newer)");
+	}
+
+	bool Connected() { return g_state != nullptr; }
+
+	bool MouthOf(RE::Actor* a_actor, Mouth& a_mouth)
+	{
+		if (!g_state || !a_actor) {
+			return false;
+		}
+		float out[18]{};
+		if (!g_state(a_actor, out)) {
+			return false;
+		}
+		for (int q = 0; q < 4; ++q) {
+			a_mouth.lips[q] = { out[q * 3], out[q * 3 + 1], out[q * 3 + 2] };
+		}
+		a_mouth.open = out[12];
+		a_mouth.depth = out[13];
+		a_mouth.seal = out[14];
+		a_mouth.sinceGag = out[15];
+		a_mouth.sinceGulp = out[16];
+		a_mouth.in = out[17] > 0.5f;
+		return true;
+	}
+
+	std::string Describe()
+	{
+		return g_state ? std::string("DeepFit: linked (its lips, seal, gags and swallows)") :
+		       g_version > 0 ? std::format("DeepFit: found (API {}), too old to link - 1.2.16 or newer", g_version) : std::string("DeepFit: not found");
+	}
+}

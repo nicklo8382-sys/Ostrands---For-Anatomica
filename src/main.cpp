@@ -1,4 +1,5 @@
 #include "AnatomicaBridge.h"
+#include "DeepFitBridge.h"
 #include "Arousal.h"
 #include "Body.h"
 #include "FluidManager.h"
@@ -66,6 +67,7 @@ namespace {
 			OStrands::SexLabBridge::Connect();
 			OStrands::Arousal::Connect();
 			OStrands::AnatomicaBridge::Connect();
+			OStrands::DeepFitBridge::Connect();   // 0.8.0.9i
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 		case SKSE::MessagingInterface::kNewGame:

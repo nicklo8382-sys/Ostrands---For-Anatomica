@@ -1,4 +1,5 @@
 #include "Anatomy.h"
+#include "DeepFitBridge.h"
 
 #include "AnatomicaBridge.h"
 #include "Colossal.h"
@@ -506,13 +507,27 @@ namespace OStrands
 							track.ok = false;   // no face vertex on that lip
 							break;
 						}
-						auto node = RE::NiPointer<RE::NiNode>(RE::NiNode::Create(0));
-						if (!node) {
-							track.ok = false;
-							break;
+						// 0.8.0.9i: the head keeps its four lip nodes - made and attached once, then reused. A new set was attached
+						// every time his face was rebuilt (DeepFit reloads it often) and the old ones never left: the head's
+						// children piled up while its physics bones were changing too - a crash attaching one more.
+						const std::string nodeName = std::format("OStrandsLip{}", i);
+						RE::NiNode* existing = nullptr;
+						for (auto& child : headNode->GetChildren()) {
+							if (child && child->name.c_str() && nodeName == child->name.c_str()) {
+								existing = child->AsNode();
+								break;
+							}
 						}
-						node->name = std::format("OStrandsLip{}", i);
-						headNode->AttachChild(node.get(), true);
+						RE::NiPointer<RE::NiNode> node(existing);
+						if (!node) {
+							node = RE::NiPointer<RE::NiNode>(RE::NiNode::Create(0));
+							if (!node) {
+								track.ok = false;
+								break;
+							}
+							node->name = nodeName;
+							headNode->AttachChild(node.get(), true);
+						}
 						track.nodes[i] = node;
 					}
 					if (track.ok) {
@@ -639,6 +654,15 @@ namespace OStrands
 					fangs = form == 3 && settings.lordFangs;
 				}
 			}
+			// 0.8.0.9i: DeepFit fits this mouth - its lips as they really are this frame (any head it fits: High Poly Head, COR,
+			// the game's own...), held on the head so they move with it between frames
+			DeepFitBridge::Mouth dm;
+			if (auto* ref = a_root->GetUserData(); ref && ref->As<RE::Actor>() && DeepFitBridge::MouthOf(ref->As<RE::Actor>(), dm)) {
+				for (const auto& lip : dm.lips) {
+					a_points.push_back({ head, toHead * lip });
+				}
+				a_center = (dm.lips[0] + dm.lips[1]) * 0.5f;
+			} else
 			// 0.8.0.9: a High Poly Head (SMP Head) has bones on its lips - the strings and drips hang from the real lips and
 			// corners (and move with them when DeepFit opens the mouth), not from points worked out from the head bone
 			if (const auto bones = HeadLipBones(a_root, head); bones[0]) {

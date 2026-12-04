@@ -92,6 +92,7 @@ namespace OStrands::Fluid
 		std::vector<float>                                   _lambda;
 		std::vector<bool>                                    _anchored;
 		std::vector<float>                                   _floor;
+		std::vector<char>                                    _inside;   // 0.8.0.9i: found deep inside the skin this step
 		std::vector<float>                                   _weights;
 		std::vector<int>                                     _contact;
 		std::vector<float>                                   _along;

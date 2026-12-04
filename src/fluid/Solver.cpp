@@ -18,6 +18,9 @@ namespace OStrands::Fluid
 		constexpr float kSleepSpeed = 0.02f;
 		constexpr float kWakeSpeed = 0.08f;
 		constexpr float kSleepTime = 0.4f;
+		constexpr float kDeepInside = 2.0f;    // 0.8.0.9i: spacings inside the skin = born inside it (a mouth), not pressed into it
+		constexpr float kEaseOut = 0.5f;       // 0.8.0.9i: ... it is eased out this many spacings a step, never shot out
+		constexpr float kSettledWake = 0.5f;   // 0.8.0.9i: m/s a neighbour must move to wake a drop settled on the floor
 		constexpr float kSkinGravity = 0.25f;
 		constexpr float kGroundSlide = 0.2f;
 		constexpr float kStickReach = 2.0f;
@@ -176,6 +179,14 @@ namespace OStrands::Fluid
 				if (depth >= margin && !pulled) {
 					break;
 				}
+				// 0.8.0.9i: deep inside the skin and not lying on it: it was made inside (a lip, the tongue) - pushed out in one
+				// step, that push became its speed and shot it into the air. It is eased out to the nearest surface instead
+				// (for a drop in the mouth, into the mouth - its real way out is then the lips), and gains no speed from it.
+				if (!a_particles[i].touching && margin - depth > kDeepInside * _spacing) {
+					point = point + patch.normal * std::min(margin - depth, kEaseOut * _spacing);
+					_inside[i] = 1;
+					break;
+				}
 				point = point + patch.normal * (margin - depth);
 				_contact[i] = static_cast<int>(a_colliders.capsules.size() + k);
 				_along[i] = 0.0f;
@@ -228,6 +239,7 @@ namespace OStrands::Fluid
 		_normal.resize(count);
 		const float lift = _spacing * 0.5f;
 		_floor.resize(count);
+		_inside.assign(count, 0);
 		_anchored.assign(count, false);
 		for (const auto& anchor : a_anchors) {
 			if (anchor.rest > 0.0f && anchor.particle < count) {
@@ -243,12 +255,44 @@ namespace OStrands::Fluid
 			if (!particle.asleep) {
 				continue;
 			}
+			const float wake = particle.settled ? kSettledWake : kWakeSpeed;
 			const bool stirred = _anchored[i] || std::ranges::any_of(_neighbors[i], [&](std::size_t j) {
-				return !a_particles[j].asleep && LengthSquared(a_particles[j].velocity) > kWakeSpeed * kWakeSpeed;
+				return !a_particles[j].asleep && LengthSquared(a_particles[j].velocity) > wake * wake;
 			});
 			if (stirred) {
 				particle.asleep = false;
+				particle.settled = false;
 				particle.idle = 0.0f;
+			}
+		}
+		// 0.8.0.9i: a sleeping drop must rest on something - the floor, skin, or (through its neighbours) a drop that does.
+		// One left hanging in the air (what held it up moved away - an actor stood up, the shaft pulled out) wakes and falls.
+		{
+			std::vector<char>        held(count, 0);
+			std::vector<std::size_t> front;
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& p = a_particles[i];
+				if (_anchored[i] || p.touching || !p.asleep || p.position.z <= a_ground.Height(p.position.x, p.position.y) + _spacing * 2.0f) {
+					held[i] = 1;
+					front.push_back(i);
+				}
+			}
+			while (!front.empty()) {
+				const std::size_t i = front.back();
+				front.pop_back();
+				for (const auto j : _neighbors[i]) {
+					if (!held[j] && a_particles[j].position.z >= a_particles[i].position.z - _spacing) {   // (held from below or beside)
+						held[j] = 1;
+						front.push_back(j);
+					}
+				}
+			}
+			for (std::size_t i = 0; i < count; ++i) {
+				if (!held[i]) {
+					a_particles[i].asleep = false;
+					a_particles[i].settled = false;
+					a_particles[i].idle = 0.0f;
+				}
 			}
 		}
 		_weights.assign(count, 0.0f);
@@ -452,6 +496,16 @@ namespace OStrands::Fluid
 			}
 			particle.position = _predicted[i];
 			particle.velocity = velocity;
+			if (_inside[i]) {   // 0.8.0.9i: eased out of the skin - no speed from that, and never upwards
+				particle.velocity = Vec3{ velocity.x * 0.2f, velocity.y * 0.2f, std::min(velocity.z, 0.0f) * 0.2f };
+				velocity = particle.velocity;
+			}
+			// 0.8.0.9i: hanging still in the air with nothing under it (the manager fades it out after a while)
+			if (!_anchored[i] && !particle.touching && _predicted[i].z > _floor[i] + _spacing * 2.0f && LengthSquared(velocity) < 0.05f * 0.05f) {
+				particle.hover += a_seconds;
+			} else {
+				particle.hover = 0.0f;
+			}
 			if (_anchored[i] || particle.touching || LengthSquared(velocity) > kSleepSpeed * kSleepSpeed) {
 				particle.idle = 0.0f;
 			} else if ((particle.idle += a_seconds) > kSleepTime) {

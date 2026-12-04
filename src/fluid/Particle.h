@@ -53,5 +53,7 @@ namespace OStrands::Fluid
 		bool          bulk{};
 		bool          asleep{};
 		bool          touching{};
+		bool          settled{};   // 0.8.0.9i: a small drop come to rest on the floor - it stays put (only a hard knock wakes it)
+		float         hover{};     // 0.8.0.9i: seconds hanging still in the air with nothing under it
 	};
 }

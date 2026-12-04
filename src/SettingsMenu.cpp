@@ -1,6 +1,7 @@
 #include "SettingsMenu.h"
 
 #include "AnatomicaBridge.h"
+#include "DeepFitBridge.h"
 #include "Arousal.h"
 #include "Body.h"
 #include "FluidManager.h"
@@ -612,6 +613,7 @@ namespace OStrands::SettingsMenu
 
 			page.push_back(std::make_unique<Heading>("Anatomica"));
 			page.push_back(std::make_unique<Note>([] { return AnatomicaBridge::Describe(); }));
+			page.push_back(std::make_unique<Note>([] { return DeepFitBridge::Describe(); }));   // 0.8.0.9i
 			const auto linked = [] { return Settings::Get().enabled && AnatomicaBridge::Connected(); };
 			const auto linkOn = [] { return Settings::Get().enabled && AnatomicaBridge::Connected() && Settings::Get().anatomica; };
 			page.push_back(std::make_unique<Toggle>("Link with Anatomica", "Use Anatomica for the anus and its cum when Anatomica is installed.",
