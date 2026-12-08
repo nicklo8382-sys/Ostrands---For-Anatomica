@@ -10,6 +10,8 @@ namespace OStrands::Fluid
 	namespace
 	{
 		constexpr float kMaxSpeed = 6.0f;
+		constexpr float kMaxCarrier = 2.0f;   // 0.8.0.9k: the most a body it touches can carry a drop along (m/s)
+		constexpr float kMaxRiseSpeed = 1.2f; // 0.8.0.9k: the fastest any drop goes UP (m/s) - a few units at most, never into the air
 		constexpr float kDomain = 1000.0f;
 		constexpr float kFloorFriction = 8.0f;
 		constexpr float kLinkStiffness = 0.6f;
@@ -475,7 +477,7 @@ namespace OStrands::Fluid
 			auto velocity = _velocity[i] + smoothing * viscosity;
 			particle.touching = _contact[i] >= 0;
 			if (particle.touching) {
-				const Vec3  surface = Carrier(a_colliders, _contact[i], _along[i], _predicted[i]).value_or(Vec3{});
+				const Vec3  surface = LimitLength(Carrier(a_colliders, _contact[i], _along[i], _predicted[i]).value_or(Vec3{}), kMaxCarrier);   // 0.8.0.9k
 				const Vec3  relative = velocity - surface;
 				const float normal = Dot(relative, _normal[i]);
 				Vec3        sliding = relative - _normal[i] * normal;
@@ -494,6 +496,7 @@ namespace OStrands::Fluid
 				velocity.x *= friction;
 				velocity.y *= friction;
 			}
+			velocity.z = std::min(velocity.z, kMaxRiseSpeed);   // 0.8.0.9k: a fast-moving body (a horse thrusting) flung drops high into the air
 			particle.position = _predicted[i];
 			particle.velocity = velocity;
 			if (_inside[i]) {   // 0.8.0.9i: eased out of the skin - no speed from that, and never upwards

@@ -998,31 +998,14 @@ namespace OStrands
 				const float overflow = a_emitter.heldIn ? settings.anatomicaOverflow : settings.semenOverflow;   // 0.8.0.6
 				a_emitter.count = a_emitter.oozing ? std::max(1, static_cast<int>(std::lround(pulse.particles * overflow))) :
 				                                     pulse.particles;
+				if (a_emitter.oozing && a_emitter.pair && OpeningOf(a_emitter.pair->act) == Opening::kMouth) {
+					// 0.8.0.9k: a finish in the mouth is put IN the mouth - nothing is fired out from inside it any more (drops born
+					// round the shaft were caught by it and thrown out of the mouth, up into the air). Some is swallowed, the mouth
+					// holds the rest; whatever doesn't fit pours out over the lips as a spill (Deposit, Leak)
+					a_emitter.count = 0;
+				}
 				if (a_emitter.oozing) {
-					// 0.8.0.9g: a spurt into the mouth bursts partly straight back out round his lips and the shaft - a splatter
-					// round the mouth, not only a slow dribble (a Colossal Load more, and more as the mouth fills)
-					int burst = 0;
-					if (a_emitter.pair && OpeningOf(a_emitter.pair->act) == Opening::kMouth && settings.mouthSpray > 0.0f && rim.size() >= 3) {
-						const float share = std::min(settings.mouthSpray * (a_emitter.creature ? 1.5f : 1.0f) * (0.6f + 0.25f * static_cast<float>(a_emitter.pulse)), 0.9f);
-						burst = std::min(static_cast<int>(std::lround(pulse.particles * share)), pulse.particles - a_emitter.count);
-						const RE::NiPoint3 outward = -inward;
-						const int          jets = 3 + static_cast<int>(unit(_rng) * 3.0f);
-						for (int jt = 0; jt < jets && burst > 0; ++jt) {
-							const RE::NiPoint3 at = rim[static_cast<std::size_t>(unit(_rng) * static_cast<float>(rim.size())) % rim.size()].World();
-							RE::NiPoint3       radial = at - center;
-							radial -= outward * radial.Dot(outward);
-							radial = Normalized(radial, { 0.0f, 0.0f, -1.0f });
-							// 0.8.0.9i: m/s (Inject takes units a second - they only dropped where they appeared), and only out of
-							// the lips and down along the shaft: out, round the lips a little and downwards - never up into the air
-							const float        sp = std::min((0.6f + 0.8f * unit(_rng)) * std::max(pulse.speed * 0.35f, 0.6f), kBurstMax);
-							RE::NiPoint3       vel = (outward * 0.8f + radial * (0.25f + 0.2f * unit(_rng)) + RE::NiPoint3{ 0.0f, 0.0f, -0.5f }) * sp;
-							vel.z = std::min(vel.z, 0.0f);
-							Inject(a_emitter.pair->receiver, 0, at + outward * 0.4f + radial * 0.3f, vel * kUnitsPerMeter, std::max(2, burst / jets), a_emitter.colour);
-						}
-						if (settings.debugLog && a_emitter.pulse == 0) {
-							logger::info("a mouth finish bursts out round the lips ({} jets, {} particles a spurt)", jets, burst);
-						}
-					}
+					const int burst = 0;
 					Deposit(a_emitter, static_cast<float>(pulse.particles - a_emitter.count - burst));
 					// 0.8.0.8: a finish in the mouth can come out of the nose too (more likely deep in the throat)
 					if (!a_emitter.noseRolled && a_emitter.pair && OpeningOf(a_emitter.pair->act) == Opening::kMouth && settings.noseChance > 0.0f) {
@@ -1174,6 +1157,25 @@ namespace OStrands
 		it->volume += a_particles;
 		it->plugged = true;
 		it->age = 0.0f;
+		if (opening == Opening::kMouth) {
+			// 0.8.0.9k: a mouth only holds so much: some of each spurt pours straight back out (MouthSpray, a Colossal Load
+			// more), and in a scene whatever is past what it holds spills out over his lips at once - a pool running off his
+			// lips and chin, not jets
+			const auto& settings = Settings::Get();
+			float out = a_particles * std::min(settings.mouthSpray * (a_emitter.creature ? 1.5f : 1.0f), 0.9f);
+			if (InScene(it->actor) && it->volume - out > settings.mouthHold) {
+				out = it->volume - settings.mouthHold;
+			}
+			out = std::clamp(out, 0.0f, it->volume);
+			if (out >= 1.0f) {
+				it->volume -= out;
+				it->gush += out;
+				if (settings.debugLog) {
+					const auto receiver = it->actor.get();
+					logger::info("{}'s mouth spills {:.0f} over the lips; {:.0f} held", receiver ? receiver->GetDisplayFullName() : "?", out, it->volume);
+				}
+			}
+		}
 	}
 
 	bool FluidManager::Leak(Reservoir& a_reservoir, float a_delta)
@@ -1208,7 +1210,8 @@ namespace OStrands
 		}
 		const RE::NiPoint3 outward = -inward;
 		RE::NiPoint3       exit = center + outward * kExitDepth;
-		if (mouth && rim.size() >= 4 && a_reservoir.gush < 1.0f) {   // 0.8.0.8: it dribbles out of a corner of the mouth (they take turns)
+		if (mouth && rim.size() >= 4) {   // 0.8.0.8: it dribbles out of a corner of the mouth (they take turns) - 0.8.0.9k: a spill too (from
+		                                  // the middle it was born on the shaft, which threw it)
 			// 0.8.0.9: just outside the corner (out from his lips and a little to that side), so it drips off the corner and
 			// falls instead of running down the skin to the middle of his chin and pouring off there
 			const RE::NiPoint3 corner = rim[2 + (a_reservoir.side & 1u)].World();
