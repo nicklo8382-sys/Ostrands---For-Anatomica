@@ -208,6 +208,20 @@ namespace OStrands
 			return a_opening == Opening::kVagina ? "vagina" : a_opening == Opening::kAnus ? "anus" : "mouth";
 		}
 
+		// 0.8.0.9l: a point on the line where his lips close (through the upper lip, the corners and the lower lip - the mouth's
+		// four rim points: upper, lower, right corner, left corner); a_angle < 0: its middle
+		template <class P>
+		RE::NiPoint3 RingPoint(const std::vector<P>& a_rim, float a_angle)
+		{
+			const RE::NiPoint3 up = a_rim[0].World(), lo = a_rim[1].World(), cr = a_rim[2].World(), cl = a_rim[3].World();
+			const RE::NiPoint3 mid = (up + lo + cr + cl) * 0.25f;
+			if (a_angle < 0.0f) {
+				return mid;
+			}
+			const float c = std::cos(a_angle), s = std::sin(a_angle);
+			return mid + (c >= 0.0f ? (cr - mid) * c : (cl - mid) * -c) + (s >= 0.0f ? (up - mid) * s : (lo - mid) * -s);
+		}
+
 		bool TipInside(RE::Actor* a_giver, const RE::NiPoint3& a_center, const RE::NiPoint3& a_inward)
 		{
 			const auto tip = Body::TipOf(a_giver);
@@ -381,6 +395,13 @@ namespace OStrands
 		Event event{ Event::Type::kSnowball, 0, a_one };
 		event.actors.push_back(a_other);
 		_pending.push_back(std::move(event));
+	}
+
+	float FluidManager::MouthFull(RE::FormID a_actor) const
+	{
+		std::lock_guard lk(_mouthLock);
+		const auto      it = _mouthFull.find(a_actor);
+		return it != _mouthFull.end() ? it->second : 0.0f;
 	}
 
 	void FluidManager::Squeeze(RE::ActorHandle a_receiver, int a_opening)
@@ -1005,8 +1026,7 @@ namespace OStrands
 					a_emitter.count = 0;
 				}
 				if (a_emitter.oozing) {
-					const int burst = 0;
-					Deposit(a_emitter, static_cast<float>(pulse.particles - a_emitter.count - burst));
+					Deposit(a_emitter, static_cast<float>(pulse.particles - a_emitter.count));   // (a full mouth's spill wells out round the lips - Leak)
 					// 0.8.0.8: a finish in the mouth can come out of the nose too (more likely deep in the throat)
 					if (!a_emitter.noseRolled && a_emitter.pair && OpeningOf(a_emitter.pair->act) == Opening::kMouth && settings.noseChance > 0.0f) {
 						a_emitter.noseRolled = true;
@@ -1106,10 +1126,10 @@ namespace OStrands
 		return false;
 	}
 
-	void FluidManager::Deposit(const Emitter& a_emitter, float a_particles)
+	float FluidManager::Deposit(const Emitter& a_emitter, float a_particles)
 	{
 		if (!a_emitter.pair || a_particles <= 0.0f) {
-			return;
+			return 0.0f;
 		}
 		const Opening opening = OpeningOf(a_emitter.pair->act);
 		if (const auto receiver = a_emitter.pair->receiver.get(); receiver && opening != Opening::kMouth) {
@@ -1122,7 +1142,7 @@ namespace OStrands
 				if (Settings::Get().debugLog) {
 					logger::info("{} keeps {:.0f} particles ({:.2f} of a load) for Anatomica", receiver->GetDisplayFullName(), a_particles, share * scale);
 				}
-				return;
+				return 0.0f;
 			}
 		}
 		if (opening == Opening::kMouth) {   // 0.8.0.8: some is swallowed, the rest is held in the mouth
@@ -1135,7 +1155,7 @@ namespace OStrands
 			}
 			a_particles -= swallowed;
 			if (a_particles < 1.0f) {
-				return;
+				return 0.0f;
 			}
 		}
 		auto          it = std::ranges::find_if(_reservoirs, [&](const Reservoir& r) {
@@ -1157,6 +1177,7 @@ namespace OStrands
 		it->volume += a_particles;
 		it->plugged = true;
 		it->age = 0.0f;
+		float spilled = 0.0f;
 		if (opening == Opening::kMouth) {
 			// 0.8.0.9k: a mouth only holds so much: some of each spurt pours straight back out (MouthSpray, a Colossal Load
 			// more), and in a scene whatever is past what it holds spills out over his lips at once - a pool running off his
@@ -1169,13 +1190,15 @@ namespace OStrands
 			out = std::clamp(out, 0.0f, it->volume);
 			if (out >= 1.0f) {
 				it->volume -= out;
-				it->gush += out;
+				it->gush += out;   // 0.8.0.9l: it wells out all round his lips (Leak), a moment after the spurt
 				if (settings.debugLog) {
 					const auto receiver = it->actor.get();
 					logger::info("{}'s mouth spills {:.0f} over the lips; {:.0f} held", receiver ? receiver->GetDisplayFullName() : "?", out, it->volume);
 				}
+				spilled = out;
 			}
 		}
+		return spilled;
 	}
 
 	bool FluidManager::Leak(Reservoir& a_reservoir, float a_delta)
@@ -1214,6 +1237,14 @@ namespace OStrands
 		                                  // the middle it was born on the shaft, which threw it)
 			// 0.8.0.9: just outside the corner (out from his lips and a little to that side), so it drips off the corner and
 			// falls instead of running down the skin to the middle of his chin and pouring off there
+			// 0.8.0.9l: from the lower corner (they took turns - with his head tipped it ran uphill out of the higher one); about
+			// level, it stays with the one it was using
+			{
+				const float zr = rim[2].World().z, zl = rim[3].World().z;
+				if (std::abs(zr - zl) > 0.3f) {
+					a_reservoir.side = zr < zl ? 0u : 1u;
+				}
+			}
 			const RE::NiPoint3 corner = rim[2 + (a_reservoir.side & 1u)].World();
 			RE::NiPoint3       aside = corner - center;
 			aside -= outward * aside.Dot(outward);
@@ -1314,6 +1345,36 @@ namespace OStrands
 				if (dm.in && dm.seal >= 0.0f) {
 					rate *= 1.0f - 0.85f * dm.seal;
 				}
+				// 0.8.0.9l: the thrusts - each push in squeezes a surge out round his lips; a pull-out drags a sheet of it out
+				// along the shaft
+				if (dm.in && a_reservoir.lastDepth > -1e8f && a_delta > 0.0f && InScene(a_reservoir.actor)) {
+					const float speed = (dm.depth - a_reservoir.lastDepth) / a_delta;   // (units a second, + = in)
+					if (speed > 4.0f && a_reservoir.volume > settings.mouthHold * 0.4f) {
+						const float out = a_reservoir.volume * std::clamp(speed * a_delta * 0.02f, 0.0f, 0.12f);
+						a_reservoir.volume -= out;
+						a_reservoir.gush += out;
+					} else if (speed < -4.0f && a_reservoir.volume + a_reservoir.gush > 5.0f) {
+						a_reservoir.dragUntil = a_reservoir.age + 0.35f;
+						const float out = a_reservoir.volume * std::clamp(-speed * a_delta * 0.015f, 0.0f, 0.08f);
+						a_reservoir.volume -= out;
+						a_reservoir.gush += out;
+					}
+				}
+				a_reservoir.lastDepth = dm.in ? dm.depth : -1e9f;
+				// a mouth holding more than it can keeps welling out round his lips while it stays that full
+				if (InScene(a_reservoir.actor) && a_reservoir.volume > settings.mouthHold) {
+					const float out = (a_reservoir.volume - settings.mouthHold) * std::min(1.0f, 1.5f * a_delta);
+					a_reservoir.volume -= out;
+					a_reservoir.gush += out;
+				}
+			}
+			{   // 0.8.0.9l: how full it is, for strings on the pull-out and DeepFit's cheeks
+				const float full = std::clamp((a_reservoir.volume + a_reservoir.gush) / std::max(settings.mouthHold, 1.0f), 0.0f, 1.5f);
+				{
+					std::lock_guard lk(_mouthLock);
+					_mouthFull[actor->GetFormID()] = full;
+				}
+				DeepFitBridge::SetMouthFull(actor.get(), InScene(a_reservoir.actor) ? full : full * 0.5f);
 			}
 			rate *= settings.dribble;
 			std::uniform_real_distribution<float> roll(0.0f, 1.0f);
@@ -1333,7 +1394,10 @@ namespace OStrands
 				a_reservoir.volume -= 3.0f;
 			}
 		}
-		if (!plugged && a_reservoir.gush > 0.0f) {
+		const bool ring = mouth && rim.size() >= 4 && a_reservoir.gush >= 1.0f;   // 0.8.0.9l: an overflow - out all round his lips
+		if (ring) {
+			rate += kGushRate * 2.5f;   // (round the shaft too - it is pushed out past it, plugged or not)
+		} else if (!plugged && a_reservoir.gush > 0.0f) {
 			rate += kGushRate * std::max(facing, 0.3f);
 		}
 		RE::NiPoint3 carried;
@@ -1366,9 +1430,7 @@ namespace OStrands
 			}
 			if (a_reservoir.glob <= 0) {
 				a_reservoir.run = ++_nextRun;
-				if (std::uniform_real_distribution<float>(0.0f, 1.0f)(_rng) < 0.6f) {   // 0.8.0.8: a new trickle - usually from the other corner
-					++a_reservoir.side;
-				}
+				// (0.8.0.9l: no longer swaps corners by chance - the lower one, see above)
 				a_reservoir.glob = mouth && a_reservoir.swallowedAfter ? std::uniform_int_distribution<int>(3, 9)(_rng) :   // 0.8.0.8: small dribbles
 				                                                         std::uniform_int_distribution<int>(kGlobMin, kGlobMax)(_rng);
 				if (mouth && a_reservoir.gush < 1.0f) {
@@ -1382,11 +1444,56 @@ namespace OStrands
 			if (mouth && a_reservoir.gush < 1.0f) {   // 0.8.0.8: a slow dribble that runs down the chin
 				velocity = Normalized(outward * 0.6f + RE::NiPoint3{ 0.0f, 0.0f, -1.0f } + wobble * 0.3f, outward) * (kLeakSpeed * 0.45f) + carried * 0.5f;   // 0.8.0.9: clear of his chin
 			}
+			RE::NiPoint3 from = exit;
+			if (ring) {
+				// 0.8.0.9l: an overflow wells out anywhere round the line where his lips close on the shaft - each run from its
+				// own place on it, most from the lowest part (it runs down), just on his lips (never on the shaft), sliding out
+				// over them and down; a pull-out drags it out along the shaft
+				if (a_reservoir.glob == 0 || a_reservoir.ringAt == 0.0f) {
+					// where it runs out: round the lowest part of his lips, whichever way his head is - it follows gravity, so
+					// with his head tipped it pours from the lower corner or lip, and moves round smoothly as he turns
+					constexpr float kTau = 2.0f * std::numbers::pi_v<float>;
+					float best = 0.0f, bestZ = 1e9f;
+					for (int k = 0; k < 24; ++k) {
+						const float th = kTau * static_cast<float>(k) / 24.0f;
+						const float z = RingPoint(rim, th).z;
+						if (z < bestZ) {
+							bestZ = z;
+							best = th;
+						}
+					}
+					if (a_reservoir.ringLow < 0.0f) {
+						a_reservoir.ringLow = best;
+					} else {
+						float d = std::remainder(best - a_reservoir.ringLow, kTau);
+						// (two places almost as low: stay where it is - no flicking between his lips)
+						if (std::abs(RingPoint(rim, a_reservoir.ringLow).z - bestZ) < 0.25f) {
+							d = 0.0f;
+						}
+						a_reservoir.ringLow = std::fmod(a_reservoir.ringLow + d * 0.35f + kTau, kTau);
+					}
+					// most runs within ~25 degrees of the lowest place, a few further round (a full mouth spills wide)
+					const float g = (unit(_rng) + unit(_rng) + unit(_rng) - 1.5f) * 0.55f;
+					const float wide = unit(_rng) < 0.12f ? (unit(_rng) - 0.5f) * 2.4f : 0.0f;
+					a_reservoir.ringAt = std::fmod(a_reservoir.ringLow + g + wide + 2.0f * kTau, kTau) + 1e-3f;
+				}
+				const RE::NiPoint3 lip = RingPoint(rim, a_reservoir.ringAt + (unit(_rng) - 0.5f) * 0.12f);
+				const RE::NiPoint3 mid = RingPoint(rim, -1.0f);
+				RE::NiPoint3       radial = lip - mid;
+				radial -= outward * radial.Dot(outward);
+				radial = Normalized(radial, { 0.0f, 0.0f, -1.0f });
+				from = lip + radial * (0.25f + 0.15f * unit(_rng)) + outward * 0.35f;
+				velocity = radial * (0.08f + 0.08f * unit(_rng)) + outward * 0.06f + RE::NiPoint3{ 0.0f, 0.0f, -0.1f };
+				if (a_reservoir.age < a_reservoir.dragUntil) {
+					velocity += outward * 0.45f;   // dragged out with the shaft
+				}
+				velocity.z = std::min(velocity.z, 0.0f);
+			}
 			const float        turn = unit(_rng) * 2.0f * std::numbers::pi_v<float>;
-			const RE::NiPoint3 disc = (side * std::cos(turn) + lift * std::sin(turn)) * (kGlobDisc * kSpacing * kUnitsPerMeter * std::sqrt(unit(_rng)));
+			const RE::NiPoint3 disc = (side * std::cos(turn) + lift * std::sin(turn)) * (kGlobDisc * kSpacing * kUnitsPerMeter * std::sqrt(unit(_rng)) * (ring ? 0.4f : 1.0f));
 			Fluid::Particle    particle;
 			particle.life = settings.fluidLifetime * (0.85f + 0.3f * unit(_rng));
-			particle.position = ToLocal(*domain, exit + disc + velocity * (unit(_rng) * a_delta * kUnitsPerMeter));
+			particle.position = ToLocal(*domain, from + disc + velocity * (unit(_rng) * a_delta * kUnitsPerMeter));
 			particle.velocity = ToVec(velocity);
 			particle.run = a_reservoir.run;
 			if (!particles.empty() && particles.back().run == a_reservoir.run) {

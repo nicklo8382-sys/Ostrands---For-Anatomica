@@ -954,7 +954,18 @@ namespace OStrands
 							logger::info("knot pulled out: thicker strings and a gush");
 						}
 					} else {
-						SpawnPullStrings(a_state);
+						// 0.8.0.9l: pulled out of a mouth with cum still in it - more and thicker strings, and a sheet of it comes
+						// out with the shaft (FluidManager drags it out along it)
+						const auto receiver = a_state.pair.receiver.get();
+						const float full = (OpeningOf(a_state.pair.act) == Opening::kMouth && receiver) ? FluidManager::Get().MouthFull(receiver->GetFormID()) : 0.0f;
+						if (full > 0.15f) {
+							SpawnPullStrings(a_state, settings.pullStrings + 2 + (full > 0.8f ? 1 : 0), 1.3f + 0.4f * std::min(full, 1.0f));
+							if (settings.debugLog) {
+								logger::info("pulled out of a mouth {:.0f}% full: thick strings of it", full * 100.0f);
+							}
+						} else {
+							SpawnPullStrings(a_state);
+						}
 					}
 				}
 				a_state.wasIn = false;

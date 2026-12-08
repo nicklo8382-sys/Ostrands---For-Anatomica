@@ -25,6 +25,9 @@ namespace OStrands
 		void Load(RE::ActorHandle a_actor, float a_fraction);
 		void EndThread(std::int32_t a_thread);
 		void Scene(std::int32_t a_thread, std::vector<RE::ActorHandle> a_actors);
+		// 0.8.0.9l: how full this actor's mouth is (held / what it holds; 0 = empty) - for strings on the pull-out
+		float MouthFull(RE::FormID a_actor) const;
+
 		bool Inject(RE::ActorHandle a_host, std::uint32_t a_stream, RE::NiPoint3 a_point, RE::NiPoint3 a_velocity, int a_count,
 			std::optional<std::array<float, 3>> a_colour, std::optional<std::array<float, 4>> a_glow = std::nullopt);
 		static std::array<float, 4> GiverGlow(RE::Actor* a_giver, const std::array<float, 3>& a_colour);   // 0.8.0.7
@@ -45,6 +48,8 @@ namespace OStrands
 		static constexpr std::size_t kRopeBones = 16;
 
 	private:
+		mutable std::mutex                       _mouthLock;   // 0.8.0.9l
+		std::unordered_map<RE::FormID, float>    _mouthFull;
 		struct Event
 		{
 			enum class Type
@@ -172,6 +177,10 @@ namespace OStrands
 			RE::NiPoint3                 lastExit;
 			bool                         hasExit{ false };
 			float                        dfGag{ 1e6f }, dfGulp{ 1e6f };   // 0.8.0.9i: DeepFit's last "seconds since" (a drop = it happened again)
+			float                        lastDepth{ -1e9f };   // 0.8.0.9l: how deep the shaft was last update (DeepFit) - thrusts
+			float                        dragUntil{ -1.0f };   // 0.8.0.9l: (age) a pull-out is dragging a sheet of it out along the shaft
+			float                        ringAt{ 0.0f };       // 0.8.0.9l: where round the lips the current run comes out (radians)
+			float                        ringLow{ -1.0f };     // 0.8.0.9l: the lowest place on his lips (radians, eased - no jumping between lips)
 		};
 
 		struct Domain
@@ -223,7 +232,7 @@ namespace OStrands
 		void        StartClimax(const Event& a_event);
 		void        Plan(Emitter& a_emitter);
 		bool        Step(Emitter& a_emitter, float a_delta);
-		void        Deposit(const Emitter& a_emitter, float a_particles);
+		float       Deposit(const Emitter& a_emitter, float a_particles);   // 0.8.0.9k: returns what spills out of a full mouth
 		bool        Leak(Reservoir& a_reservoir, float a_delta);
 		Domain*     FindDomain(std::uint32_t a_id);
 		static bool Holds(const Domain& a_domain, RE::Actor* a_actor, const RE::NiPoint3& a_point);

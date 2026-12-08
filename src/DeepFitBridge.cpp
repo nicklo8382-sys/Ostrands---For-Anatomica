@@ -12,6 +12,8 @@ namespace OStrands::DeepFitBridge
 		MouthStateFn g_state = nullptr;
 		using MouthPopFn = float (*)(RE::Actor*);
 		MouthPopFn   g_pop = nullptr;
+		using MouthFullFn = void (*)(RE::Actor*, float);
+		MouthFullFn  g_full = nullptr;   // 0.8.0.9l (DeepFit API 4)
 	}
 
 	void Connect()
@@ -29,6 +31,9 @@ namespace OStrands::DeepFitBridge
 		}
 		if (g_version >= 3) {
 			g_pop = reinterpret_cast<MouthPopFn>(REX::W32::GetProcAddress(module, "DeepFit_MouthPop"));
+		}
+		if (g_version >= 4) {
+			g_full = reinterpret_cast<MouthFullFn>(REX::W32::GetProcAddress(module, "DeepFit_SetMouthFull"));
 		}
 		logger::info("DeepFit {}: {}", g_version, g_state ? "linked - lips, seal, gags and swallows come from DeepFit" : "too old to link (1.2.16 or newer)");
 	}
@@ -59,6 +64,13 @@ namespace OStrands::DeepFitBridge
 	float PopOf(RE::Actor* a_actor)
 	{
 		return g_pop && a_actor ? g_pop(a_actor) : -1.0f;
+	}
+
+	void SetMouthFull(RE::Actor* a_actor, float a_full)
+	{
+		if (g_full && a_actor) {
+			g_full(a_actor, a_full);
+		}
 	}
 
 	std::string Describe()

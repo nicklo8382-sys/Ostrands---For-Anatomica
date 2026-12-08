@@ -17,6 +17,7 @@ namespace OStrands::DeepFitBridge
 	void        Connect();
 	bool        Connected();
 	bool        MouthOf(RE::Actor* a_actor, Mouth& a_mouth);
-	float       PopOf(RE::Actor* a_actor);   // 0.8.0.9j: seconds since a knot / flared head popped out of his lips (-1: not known)
+	float       PopOf(RE::Actor* a_actor);
+	void        SetMouthFull(RE::Actor* a_actor, float a_full);   // 0.8.0.9l: how full his mouth is (0-1.5) - DeepFit fills his cheeks   // 0.8.0.9j: seconds since a knot / flared head popped out of his lips (-1: not known)
 	std::string Describe();
 }
