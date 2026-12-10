@@ -816,6 +816,26 @@ namespace OStrands::Body
 			return false;
 		}
 
+		bool CollisionProxy(RE::NiAVObject* a_object)
+		{
+			const char* raw = a_object->name.c_str();
+			if (!raw || !*raw) {
+				return false;
+			}
+			std::string name(raw);
+			if (name.size() > 3 && (name[0] == 'c' || name[0] == 'C') && (name[1] == 'o' || name[1] == 'O') && (name[2] == 'l' || name[2] == 'L')) {
+				const char next = name[3];
+				if ((next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') || next == '_' || next == ' ' || next == '-') {
+					return true;  // colHeadM, COL_Body, col_hair
+				}
+			}
+			for (auto& c : name) {
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
+			return name.find("collision") != std::string::npos || name.find("_col_") != std::string::npos ||
+			       (name.size() > 4 && name.ends_with("_col")) || name.find("physicsproxy") != std::string::npos;
+		}
+
 		const char* Excluded(RE::BSGeometry* a_geometry, RE::NiAVObject* a_root)
 		{
 			const auto& data = a_geometry->GetGeometryRuntimeData();
@@ -829,6 +849,13 @@ namespace OStrands::Body
 			}
 			if (Hidden(a_geometry, a_root)) {
 				return "hidden";
+			}
+			// hair physics collision proxies (colHeadM, colWigMMid, ...) are never drawn - fluid resting on them floats above the head
+			if (CollisionProxy(a_geometry)) {
+				return "collision proxy";
+			}
+			if (!data.shaderProperty) {
+				return "not drawn";
 			}
 			if (data.alphaProperty && data.alphaProperty->GetAlphaBlending()) {
 				return "see-through";
