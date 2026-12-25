@@ -1698,6 +1698,38 @@ namespace OStrands
 		const int          freeEnd = drip ? last : last - 1;
 
 		for (int step = 0; step < kSubsteps; ++step) {
+			// 0.8.0.9n: damping along the strand only - each segment's two ends slowed towards the same speed along its length, not
+			// across it: a thick string resists being stretched or squashed quickly (goo) but still swings freely
+			{
+				const float cAx = std::clamp(8.0f * h, 0.0f, 0.4f);
+				for (int k = 0; k < last; ++k) {
+					if (k == a_strand.breakAt) {
+						continue;
+					}
+					RE::NiPoint3 d = a_strand.pos[k + 1] - a_strand.pos[k];
+					const float  len = d.Length();
+					if (len < 1e-5f) {
+						continue;
+					}
+					d = d * (1.0f / len);
+					const RE::NiPoint3 vk = a_strand.pos[k] - a_strand.prev[k];
+					const RE::NiPoint3 vk1 = a_strand.pos[k + 1] - a_strand.prev[k + 1];
+					const RE::NiPoint3 delta = d * ((vk1 - vk).Dot(d) * cAx);
+					const bool pinnedA = k == 0;
+					const bool pinnedB = !drip && k + 1 == last;
+					if (pinnedA && pinnedB) {
+						continue;
+					}
+					if (pinnedA) {
+						a_strand.prev[k + 1] += delta;
+					} else if (pinnedB) {
+						a_strand.prev[k] -= delta;
+					} else {
+						a_strand.prev[k] -= delta * 0.5f;
+						a_strand.prev[k + 1] += delta * 0.5f;
+					}
+				}
+			}
 			const float velocityScale = damping * GeometryMath::DisplacementScale(h, a_strand.previousStep);
 			float grown = 0.0f;
 			if (drip && a_strand.maxLen > 0.0f) {   // 0.8.0.9e: a face strand stops stretching at its length
@@ -1753,6 +1785,22 @@ namespace OStrands
 						a_strand.pos[k + 1] -= correction * 0.5f;
 					}
 				}
+				// 0.8.0.9n: and a thick strand holds its line - each point drawn a little towards the middle of its two neighbours,
+				// more the thicker it is (a thin thread bends freely; a thick string holds a gentle curve instead of folding like
+				// thread - the stiff stub off his lips was hidden by shaping before)
+				const float bendK = std::clamp((a_strand.radius - 0.04f) / 0.25f, 0.0f, 1.0f) * 0.12f;
+				if (bendK > 0.0f) {
+					for (int i = 1; i < last; ++i) {
+						if (i == a_strand.breakAt || i - 1 == a_strand.breakAt) {
+							continue;   // (no bending across a break)
+						}
+						if (!drip && i == last) {
+							continue;
+						}
+						const RE::NiPoint3 mid = (a_strand.pos[i - 1] + a_strand.pos[i + 1]) * 0.5f;
+						a_strand.pos[i] += (mid - a_strand.pos[i]) * bendK;
+					}
+				}
 			}
 
 			for (int i = 1; i <= freeEnd; ++i) {
@@ -1799,8 +1847,15 @@ namespace OStrands
 				if (a_strand.radius < (contact ? settings.CrotchMinRadius(a_strand.creature) : settings.StrandMinRadius(a_strand.creature)) ||
 					total - a_strand.startLength > (contact ? settings.crotchMaxLength : settings.maxLength) ||
 					a_strand.age > (contact ? settings.crotchMaxLife : settings.maxLife)) {
-					Snap(a_strand, std::uniform_int_distribution<int>(static_cast<int>(kBones) / 2 - 2, static_cast<int>(kBones) / 2)(_rng),
-						settings.fadeTime);
+					// 0.8.0.9n: where it is stretched thinnest (the segment longest against its share of the strand), not at random
+					// near the middle - a string snaps at its neck
+					int   seg = static_cast<int>(kBones) / 2 - 1;
+					float most = -1.0f;
+					for (int k = 1; k < last - 1; ++k) {
+						const float s2 = a_strand.pos[k].GetDistance(a_strand.pos[k + 1]) / std::max(a_strand.rest[k], 0.01f);
+						if (s2 > most) { most = s2; seg = k; }
+					}
+					Snap(a_strand, seg, settings.fadeTime);
 				}
 			}
 		}
@@ -1840,6 +1895,22 @@ namespace OStrands
 				}
 			} else {
 				radius = a_strand.radius * (1.0f + 0.6f * (1.0f - std::sin(kPi * t)));
+				// 0.8.0.9n: thinner where it is stretched more than the rest of it (its volume kept: a segment twice the strand's
+				// average length is about 0.7 as thick) - it necks down where it is about to snap
+				if (a_strand.breakAt < 0) {
+					float avg = 0.0f;
+					for (int k = 0; k < last; ++k) {
+						avg += a_strand.pos[k].GetDistance(a_strand.pos[k + 1]);
+					}
+					avg /= static_cast<float>(last);
+					float here = 0.0f; int nh = 0;
+					if (i > 0) { here += a_strand.pos[i - 1].GetDistance(a_strand.pos[i]); ++nh; }
+					if (i < last) { here += a_strand.pos[i].GetDistance(a_strand.pos[i + 1]); ++nh; }
+					if (nh && avg > 1e-4f) {
+						here /= static_cast<float>(nh);
+						radius *= std::clamp(std::sqrt(avg / std::max(here, 1e-4f)), 0.55f, 1.35f);
+					}
+				}
 			}
 			if (i > 0 && i < last - 1) {
 				radius *= 1.0f + 0.5f * beading * ((i % 2) ? 1.0f : -0.6f);
