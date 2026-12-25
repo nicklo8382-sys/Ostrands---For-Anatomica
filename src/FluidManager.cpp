@@ -1789,7 +1789,10 @@ namespace OStrands
 					--budget;
 					const RE::NiPoint3 point = ToWorld(a_domain, { static_cast<float>(x + dx) * ground.Cell(), static_cast<float>(y + dy) * ground.Cell(), 0.0f });
 					const auto         hit = CastDown(world, point + RE::NiPoint3{ 0.0f, 0.0f, kGroundAbove }, point - RE::NiPoint3{ 0.0f, 0.0f, kGroundBelow });
-					ground.Set(x + dx, y + dy, hit ? (*hit - a_domain.origin.z) / kUnitsPerMeter : 0.0f);
+					// 0.8.0.9n: no floor found under it - the bottom of the search, not the spray's own height: a missed cast
+					// (ground with no collision there, or a floor further down) put a floor at the height the climax started, and the
+					// drops came to rest on it in the air, never counted as hanging (they were "on the floor") and never faded
+					ground.Set(x + dx, y + dy, hit ? (*hit - a_domain.origin.z) / kUnitsPerMeter : (point.z - kGroundBelow - a_domain.origin.z) / kUnitsPerMeter);
 				}
 			}
 		}
@@ -1806,6 +1809,10 @@ namespace OStrands
 			particle.life -= a_delta * wash;
 			if (particle.hover > kHoverFade) {   // 0.8.0.9i: stuck hanging in the air - it fades out (quickly) instead of staying
 				particle.life = std::min(particle.life, fade * 0.25f);
+			}
+			// 0.8.0.9n: and one fallen far below where it started (no floor caught it) is gone
+			if (particle.position.z < -(kGroundBelow * 0.8f) / kUnitsPerMeter) {
+				particle.life = 0.0f;
 			}
 			expired = expired || particle.life <= 0.0f;
 		}
@@ -2269,6 +2276,15 @@ namespace OStrands
 			const bool settled = std::ranges::all_of(cluster.members, [&](std::size_t a_member) {
 				return particles[a_member].asleep && particles[a_member].life > settings.fluidFade;
 			});
+			// 0.8.0.9n: a run of it lying along skin (most of it touching) is drawn as smooth drops pressed flat on the skin, piece by
+			// piece - wrapped as one surface from its middle, a long thin smear came out as a crumpled white ribbon standing off him
+			std::size_t touchingN = 0;
+			for (const auto m : cluster.members) {
+				if (particles[m].touching) {
+					++touchingN;
+				}
+			}
+			const bool onSkin = touchingN * 10 > cluster.members.size() * 6;
 			for (const auto& piece : Fluid::SplitCluster(particles, cluster, kPieceRadius, seeds)) {
 				Blob* blob = piece.hint != Fluid::kNone ? &a_domain.blobs[hints[c][piece.hint]] : AcquireBlob(a_domain);
 				if (!blob) {
@@ -2276,6 +2292,13 @@ namespace OStrands
 				}
 				if (piece.hint != Fluid::kNone) {
 					claimed.push_back(hints[c][piece.hint]);
+				}
+				if (onSkin) {   // 0.8.0.9n
+					PoseDrop(a_domain, *blob, piece.center, Fluid::VolumeRadius(piece.count, kVolume), Vec3{ 0.0f, 0.0f, 0.0f }, contactOf(cluster.members, piece.center));
+					blob->seed = piece.seed;
+					blob->live = true;
+					blob->surface.clear();
+					continue;
 				}
 				const bool warm = blob->live && blob->surface.size() == _directions.size();
 				if (settled && warm && piece.hint != Fluid::kNone) {

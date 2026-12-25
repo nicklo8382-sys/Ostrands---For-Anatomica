@@ -1701,7 +1701,7 @@ namespace OStrands
 			// 0.8.0.9n: damping along the strand only - each segment's two ends slowed towards the same speed along its length, not
 			// across it: a thick string resists being stretched or squashed quickly (goo) but still swings freely
 			{
-				const float cAx = std::clamp(8.0f * h, 0.0f, 0.4f);
+				const float cAx = std::clamp(5.0f * h, 0.0f, 0.3f);   // (a little gentler: strands ran long)
 				for (int k = 0; k < last; ++k) {
 					if (k == a_strand.breakAt) {
 						continue;
@@ -1844,9 +1844,11 @@ namespace OStrands
 				}
 			} else {
 				const bool contact = a_strand.kind == Kind::kContact;
-				if (a_strand.radius < (contact ? settings.CrotchMinRadius(a_strand.creature) : settings.StrandMinRadius(a_strand.creature)) ||
-					total - a_strand.startLength > (contact ? settings.crotchMaxLength : settings.maxLength) ||
-					a_strand.age > (contact ? settings.crotchMaxLife : settings.maxLife)) {
+				// 0.8.0.9n: snapped sooner - a little thicker still, at 70% of the stretch and 80% of the life (with the gooier stretch
+				// and the stiffness they ran longer than before)
+				if (a_strand.radius < 1.15f * (contact ? settings.CrotchMinRadius(a_strand.creature) : settings.StrandMinRadius(a_strand.creature)) ||
+					total - a_strand.startLength > 0.7f * (contact ? settings.crotchMaxLength : settings.maxLength) ||
+					a_strand.age > 0.8f * (contact ? settings.crotchMaxLife : settings.maxLife)) {
 					// 0.8.0.9n: where it is stretched thinnest (the segment longest against its share of the strand), not at random
 					// near the middle - a string snaps at its neck
 					int   seg = static_cast<int>(kBones) / 2 - 1;
