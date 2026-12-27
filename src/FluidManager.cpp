@@ -269,8 +269,10 @@ namespace OStrands
 			return m;
 		}
 
+		std::string g_lastHit;   // 0.8.0.9o: what the last floor search stopped on (debug log)
 		std::optional<float> CastDown(RE::bhkWorld* a_world, RE::NiPoint3 a_from, const RE::NiPoint3& a_to)
 		{
+			g_lastHit.clear();
 			RE::bhkWorld* world = a_world;
 			if (!world) {
 				return std::nullopt;
@@ -300,6 +302,10 @@ namespace OStrands
 					layer == RE::COL_LAYER::kBipedNoCC || layer == RE::COL_LAYER::kDeadBip) {
 					from = hit - RE::NiPoint3{ 0.0f, 0.0f, 2.0f };
 					continue;
+				}
+				if (Settings::Get().debugLog) {
+					const char* nm = ref ? ref->GetDisplayFullName() : nullptr;
+					g_lastHit = std::format("layer {} {}{:08X}", static_cast<int>(layer), nm && *nm ? std::string(nm) + " " : std::string(), ref ? ref->GetFormID() : 0u);
 				}
 				return hit.z;
 			}
@@ -1573,6 +1579,10 @@ namespace OStrands
 		auto domain = std::make_unique<Domain>();
 		domain->id = ++_nextDomain;
 		domain->origin = { a_point.x, a_point.y, ground };
+		if (settings.debugLog) {   // 0.8.0.9o
+			logger::info("semen pool {}: its floor at {:.1f} (the spray at {:.1f}, {} at {:.1f}; floor search stopped on {})", _nextDomain, ground, a_point.z,
+				a_actor->GetDisplayFullName(), a_actor->GetPosition().z, g_lastHit.empty() ? std::string("nothing") : g_lastHit);
+		}
 		domain->cell = cell;
 		domain->hosts = a_hosts;
 		domain->blobs.reserve(kMaxBlobs);
@@ -1788,11 +1798,22 @@ namespace OStrands
 					}
 					--budget;
 					const RE::NiPoint3 point = ToWorld(a_domain, { static_cast<float>(x + dx) * ground.Cell(), static_cast<float>(y + dy) * ground.Cell(), 0.0f });
-					const auto         hit = CastDown(world, point + RE::NiPoint3{ 0.0f, 0.0f, kGroundAbove }, point - RE::NiPoint3{ 0.0f, 0.0f, kGroundBelow });
+					// 0.8.0.9o: the search starts just above the drop itself, not 80 units above the pool's floor - under an arch,
+					// a beam, a branch or a ledge the first thing it met was that, and the pool's floor was put on top of it: the
+					// spill came to rest in the air at the height of his partner's head (Helgen's ruined doorways)
+					const float        dropZ = ToWorld(a_domain, particle.position).z;
+					const float        fromZ = std::min(point.z + kGroundAbove, std::max(dropZ, point.z) + 12.0f);
+					const auto         hit = CastDown(world, RE::NiPoint3{ point.x, point.y, fromZ }, point - RE::NiPoint3{ 0.0f, 0.0f, kGroundBelow });
 					// 0.8.0.9n: no floor found under it - the bottom of the search, not the spray's own height: a missed cast
 					// (ground with no collision there, or a floor further down) put a floor at the height the climax started, and the
 					// drops came to rest on it in the air, never counted as hanging (they were "on the floor") and never faded
 					ground.Set(x + dx, y + dy, hit ? (*hit - a_domain.origin.z) / kUnitsPerMeter : (point.z - kGroundBelow - a_domain.origin.z) / kUnitsPerMeter);
+					if (hit && *hit - a_domain.origin.z > 15.0f && Settings::Get().debugLog) {   // 0.8.0.9o: a floor well above the pool's own
+						static int told = 0;
+						if (told++ < 40)
+							logger::info("semen pool {}: floor found {:.1f} above its own at {:.0f},{:.0f} (the drop at {:.1f} above) - on {}", a_domain.id,
+								*hit - a_domain.origin.z, point.x, point.y, dropZ - a_domain.origin.z, g_lastHit);
+					}
 				}
 			}
 		}
