@@ -298,7 +298,21 @@ namespace OStrands
 				const auto&        collidable = *pick.rayOutput.rootCollidable;
 				const auto         layer = collidable.GetCollisionLayer();
 				auto*              ref = RE::TESHavokUtilities::FindCollidableRef(collidable);
-				if ((ref && ref->As<RE::Actor>()) || layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kCharController ||
+				// 0.8.0.9p: only something a fluid can lie on - static, terrain, ground, furniture and clutter, trees, water, debris.
+				// Anything else (triggers, zones, detection and vision shapes, invisible walls - another mod's invisible "NPCVision"
+				// shape, layer 54, held a pool 50 units over the floor) is passed through, as actors are
+				const int  ln = static_cast<int>(layer);
+				const bool lieOn = ln == 0 || ln == 1 || ln == 2 || ln == 3 || ln == 4 || ln == 9 || ln == 10 || ln == 11 || ln == 13 || ln == 14 ||
+				                   ln == 17 || ln == 19 || ln == 20 || ln == 25 || ln == 28 || ln == 29 || ln == 31;
+				if (!lieOn && Settings::Get().debugLog) {
+					static int told = 0;
+					if (told < 20) {
+						++told;
+						const char* nm = ref ? ref->GetDisplayFullName() : nullptr;
+						logger::info("floor search: passed through layer {} {}{:08X} (not something to lie on)", ln, nm && *nm ? std::string(nm) + " " : std::string(), ref ? ref->GetFormID() : 0u);
+					}
+				}
+				if (!lieOn || (ref && ref->As<RE::Actor>()) || layer == RE::COL_LAYER::kBiped || layer == RE::COL_LAYER::kCharController ||
 					layer == RE::COL_LAYER::kBipedNoCC || layer == RE::COL_LAYER::kDeadBip) {
 					from = hit - RE::NiPoint3{ 0.0f, 0.0f, 2.0f };
 					continue;
